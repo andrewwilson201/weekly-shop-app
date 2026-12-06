@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ideaMix, mixFor, roundRobin, IDEA_MIX } from '../js/plan.js';
+import { ideaMix, mixFor, roundRobin, IDEA_MIX, pickIdeas } from '../js/plan.js';
 import { validate, systemPrompt } from '../worker/ideas-claude.mjs';
 
 test('idea mix: defaults, limits, and the total is the sum', () => {
@@ -53,4 +53,19 @@ test('the prompt asks for the numbers set', () => {
   assert.doesNotMatch(none, /recipe sites/);
   assert.match(none, /No more than 2 of the 6/);
   assert.match(systemPrompt({ sites: 5, fresh: 5, favourites: 5, total: 15 }), /No more than 3 of the 15/);
+});
+
+test('old suggestions nobody picked are not offered as the family\'s own meals', () => {
+  const meals = [
+    { id: 'fav', name: 'Chilli', timesChosen: 3 },
+    { id: 'old', name: 'Cod salad', idea: true, timesChosen: 0, addedBy: { name: 'Claude' } },
+    { id: 'own', name: 'Pizza night', timesChosen: 0 },
+  ];
+  assert.deepEqual(pickIdeas(meals, { count: 3, favourites: 2, today: '2026-12-06' }).sort(), ['fav', 'own']);
+  const byId = new Map(meals.map(m => [m.id, m]));
+  const out = validate([{ existing_id: 'old', reason: 'x' }, { existing_id: 'fav', reason: 'y' }], byId, [], { sites: 0, fresh: 1, favourites: 2, total: 3 });
+  assert.deepEqual(out.map(o => o.id), ['fav']);
+  // Claude inventing a dish with an old suggestion's name: still a new idea, not a favourite.
+  const again = validate([{ existing_id: '', name: 'Cod salad', ingredients: [{ item: 'Cod' }], reason: 'z' }], byId, [], { sites: 0, fresh: 1, favourites: 2, total: 3 });
+  assert.equal(again[0].kind, 'fresh');
 });

@@ -5,7 +5,7 @@
 // back to the rule-based pickIdeas in js/plan.js.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { wouldNot, IDEA_MIX, mixFor, roundRobin } from '../js/plan.js';
+import { wouldNot, isIdea, IDEA_MIX, mixFor, roundRobin } from '../js/plan.js';
 
 const MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 
@@ -131,7 +131,9 @@ export async function claudeIdeas({ meals, weeks, skippedStaples = [], notes = '
   if (!process.env.ANTHROPIC_API_KEY) return null;
   const client = new Anthropic();
   const byId = new Map(meals.map(m => [m.id, m]));
-  const library = meals.filter(m => !m.archived).map(m => ({
+  // Old suggestions nobody picked aren't part of their library (they'd show
+  // as "New from Claude" and take a favourite's place).
+  const library = meals.filter(m => !m.archived && !isIdea(m)).map(m => ({
     id: m.id, name: m.name, tags: m.tags || [], times_picked: m.timesChosen || 0, last_picked: m.lastChosen || null,
     // "Would you make it again?" answers after cooking, newest last.
     ...((m.verdicts || []).length ? { after_cooking: m.verdicts.slice(-3).map(v => `${v.again ? 'would make again' : 'would NOT make again'}${v.note ? `: ${v.note}` : ''}`) } : {}),
@@ -153,7 +155,7 @@ export async function claudeIdeas({ meals, weeks, skippedStaples = [], notes = '
     offeredRecently.length ? `Offered in the last 3 weeks: ${offeredRecently.join('; ')}` : '',
     featured.length ? `New on their recipe sites in the last week, newest first (JSON):\n${JSON.stringify(featured.map(f => ({ site: f.source, title: f.title, url: f.url, published: f.published?.slice(0, 10), summary: f.summary })))}` : '',
     skippedStaples.length ? `Regular items they've been leaving out of the shop lately: ${skippedStaples.join(', ')}` : '',
-    `Give exactly ${mix.total} ideas: ${[mix.favourites && `${mix.favourites} from the library`, mix.fresh && `${mix.fresh} new of your own`, mix.sites && `${mix.sites} from the recipe sites`].filter(Boolean).join(', ')}, following the variety rules. Use existing_id for library meals (with an empty ingredients list), and "" for new dishes.`,
+    `Give exactly ${mix.total} ideas: ${[mix.favourites && `${mix.favourites} from the library (meals they've had before: times_picked above 0 where there are enough)`, mix.fresh && `${mix.fresh} new of your own`, mix.sites && `${mix.sites} from the recipe sites`].filter(Boolean).join(', ')}, following the variety rules. Use existing_id for library meals (with an empty ingredients list), and "" for new dishes.`,
   ].filter(Boolean).join('\n\n');
 
   const response = await client.beta.messages.create({
@@ -187,12 +189,13 @@ export function validate(ideas, byId, featured = [], mix = null) {
     if (p && !feedUrls.has(i.recipe_url) && (perProtein[p] || 0) >= perProteinMax + (p === 'vegetarian' ? 1 : 0)) continue;
     let idea = null;
     if (i.existing_id && byId.has(i.existing_id)) {
-      // Never a dinner they said they wouldn't make again.
-      if (seen.has(i.existing_id) || wouldNot(byId.get(i.existing_id))) continue;
+      // Never a dinner they said they wouldn't make again, nor an old suggestion nobody picked.
+      if (seen.has(i.existing_id) || wouldNot(byId.get(i.existing_id)) || isIdea(byId.get(i.existing_id))) continue;
       idea = { kind: 'favourites', id: i.existing_id, reason: i.reason, ...(i.time ? { time: i.time } : {}) };
     } else if (!i.existing_id && i.name && i.ingredients?.length) {
       const dup = [...byId.values()].find(m => m.name.toLowerCase() === i.name.toLowerCase());
-      if (dup) { if (!seen.has(dup.id) && !wouldNot(dup)) idea = { kind: 'favourites', id: dup.id, reason: i.reason, ...(i.time ? { time: i.time } : {}) }; }
+      // A new dish with the same name as an old unpicked suggestion is still a new idea.
+      if (dup) { if (!seen.has(dup.id) && !wouldNot(dup)) idea = { kind: isIdea(dup) ? 'fresh' : 'favourites', id: dup.id, reason: i.reason, ...(i.time ? { time: i.time } : {}) }; }
       else {
         const f = feedUrls.get(i.recipe_url);
         // A recipe from a site already in the library (an earlier week) is offered again rather than added twice.

@@ -159,8 +159,9 @@ export function roundRobin(recipes = []) {
 // Ideas from the meal library: favourites (most chosen) first, then meals not had for longest,
 // skipping anything chosen in the last 2 weeks.
 export function pickIdeas(meals, { count = 10, favourites = 4, today = iso(new Date()) } = {}) {
-  // Not ones they said they wouldn't make again (unless they changed their mind since).
-  const live = meals.filter(m => !m.archived && !wouldNot(m));
+  // Not ones they said they wouldn't make again (unless they changed their mind since),
+  // and not old suggestions nobody picked: those aren't their meals.
+  const live = meals.filter(m => !m.archived && !wouldNot(m) && !isIdea(m));
   const recent = m => m.lastChosen && daysBetween(m.lastChosen, today) < 14;
   const favs = live.filter(m => (m.timesChosen || 0) > 0 && !recent(m))
     .sort((a, b) => (b.timesChosen || 0) - (a.timesChosen || 0) || String(a.lastChosen).localeCompare(String(b.lastChosen)))

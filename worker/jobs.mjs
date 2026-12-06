@@ -6,7 +6,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { fetchRecipe, recipeFrom } from './recipe.mjs';
 import { claudeIdeas, claudeIngredients, claudeRecipe } from './ideas-claude.mjs';
-import { recentRecipes, recipeSources } from './feeds.mjs';
+import { recentRecipes, recipeSources, hostOf } from './feeds.mjs';
 import { pickIdeas, ideaMix, mixFor, roundRobin, iso, currentPlanId, SKIPS_TO_SUGGEST, learnStaple, recordBought } from '../js/plan.js';
 
 export function makeJobs(db) {
@@ -53,7 +53,7 @@ async function makeIdeasInner(h, wid, madeBy, keep) {
   // How many from each source (Settings › Meal ideas). Site slots the sites
   // can't fill (no sites, or too few new recipes) become new ideas from Claude.
   const want = ideaMix(h.data());
-  const featured = want.sites ? await siteRecipes(h, meals, keep) : [];
+  const featured = want.sites ? await siteRecipes(h, meals, keep, want.sites) : [];
   const mix = mixFor(want, featured.length);
   const total = want.total + keep.length;
   try {
@@ -68,7 +68,8 @@ async function makeIdeasInner(h, wid, madeBy, keep) {
         let id = i.id;
         if (i.meal) {
           // A recipe from a site: use the page's own ingredient list when it has one.
-          if (i.meal.source) Object.assign(i.meal, await fromPage(i.meal.source));
+          // (already read when the sites were checked, so no second fetch).
+          if (i.meal.source) { const f = featured.find(x => x.url === i.meal.source); Object.assign(i.meal, f?.page || await fromPage(i.meal.source)); }
           const doc = h.ref.collection('meals').doc(); id = doc.id;
           // idea: kept out of the meal library until someone picks it.
           b.set(doc, { ...i.meal, idea: true, timesChosen: 0, createdAt: FieldValue.serverTimestamp(), addedBy: { name: 'Claude' } });
@@ -102,27 +103,53 @@ async function makeIdeasInner(h, wid, madeBy, keep) {
 
 // This week's recipes from the household's recipe sites, leaving out ones
 // already in the meal library (offered in an earlier week) unless picked.
+// Feeds carry articles too (travel guides, cocktail round-ups, party posts), so
+// each page is read and only real recipes (with an ingredient list) count:
+// otherwise those slots would look filled and then be topped up from the meal
+// library instead of going to new ideas from Claude. want: site slots to fill.
 // Each site's result is saved on the household for Settings to show.
-async function siteRecipes(h, meals, keep) {
+async function siteRecipes(h, meals, keep, want = 3) {
   const sources = recipeSources(h.data());
   if (!sources.length) return [];
   try {
     const { recipes, status } = await recentRecipes(sources);
-    const at = new Date().toISOString();
-    await h.ref.set({ recipeSourceStatus: status.map(s => ({ ...s, at })) }, { merge: true });
     const seen = new Set(meals.filter(m => m.source && !keep.includes(m.id)).map(m => m.source));
-    return recipes.filter(r => !seen.has(r.url));
+    const fresh = roundRobin(recipes.filter(r => !seen.has(r.url)));
+    // Enough for Claude to choose from, without reading every page every time.
+    const enough = want * 2, maxTries = want * 3 + 6;
+    const found = [], checked = {};
+    for (let i = 0; i < fresh.length && i < maxTries && found.length < enough; i += 4) {
+      const batch = fresh.slice(i, Math.min(i + 4, maxTries));
+      const pages = await Promise.all(batch.map(f => readRecipe(f.url).catch(e => ({ error: e.message }))));
+      batch.forEach((f, k) => {
+        const c = checked[f.source] ||= { tried: 0, ok: 0 };
+        c.tried++;
+        const r = pages[k];
+        if (r.error || !r.ingredients?.length) { console.log(`Not a recipe, skipped: ${f.title} (${r.error || 'no ingredients'})`); return; }
+        c.ok++;
+        found.push({ ...f, page: pageMeal(r) });
+      });
+    }
+    const at = new Date().toISOString();
+    await h.ref.set({ recipeSourceStatus: status.map(s => {
+      const name = sources.find(x => x.url === s.url)?.name || hostOf(s.url);
+      const c = checked[name];
+      return { ...s, ...(c ? { note: `${s.note}, ${plural(c.ok, 'recipe')} in the ${c.tried} checked` } : {}), at };
+    }) }, { merge: true });
+    return found.slice(0, enough);
   } catch (e) {
     console.log(`Recipe sites failed: ${e.message}`);
     return [];
   }
 }
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const pageMeal = r => ({ ingredients: r.ingredients, ...(r.name ? { name: r.name } : {}), ...(r.image ? { image: r.image } : {}), ...(r.servings ? { servings: r.servings } : {}), ...(r.recipe ? { recipe: r.recipe } : {}) });
 
 const readRecipe = url => process.env.RECIPE_FAKE ? fakeRecipe(url) : fetchRecipe(url);
 async function fromPage(url) {
   try {
-    const r = await readRecipe(url);
-    return { ingredients: r.ingredients, ...(r.image ? { image: r.image } : {}), ...(r.servings ? { servings: r.servings } : {}), ...(r.recipe ? { recipe: r.recipe } : {}) };
+    const { name, ...rest } = pageMeal(await readRecipe(url));
+    return rest;
   } catch (e) {
     console.log(`Couldn't read a site recipe, keeping Claude's ingredients: ${e.message}`);
     return {};
@@ -139,7 +166,8 @@ async function addSiteRecipes(h, featured, offered, keep, reasons, from, usedUrl
     if (have >= target || tries >= target * 2 + 2) break;
     tries++;
     let r;
-    try { r = await readRecipe(f.url); } catch (e) { console.log(`Site recipe skipped: ${e.message}`); continue; }
+    if (f.page) r = f.page;
+    else try { r = await readRecipe(f.url); } catch (e) { console.log(`Site recipe skipped: ${e.message}`); continue; }
     const doc = h.ref.collection('meals').doc();
     await doc.set({ name: r.name || f.title, ingredients: r.ingredients, source: f.url, image: r.image || null, servings: r.servings || null, ...(r.recipe ? { recipe: r.recipe } : {}), idea: true, timesChosen: 0, createdAt: FieldValue.serverTimestamp(), addedBy: { name: f.source } });
     let at = -1;
