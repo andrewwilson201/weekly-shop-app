@@ -67,3 +67,8 @@ test('finds links that could be recipes on a site page', () => {
   assert.deepEqual(links.map(l => l.url), ['https://www.bbcgoodfood.com/recipes/easy-chicken-curry', 'https://www.bbcgoodfood.com/creamy-tuscan-chicken/']);
   assert.equal(links[0].title, 'Easy chicken curry');
 });
+
+test('keeps to /recipes/ links when a site has them', () => {
+  const html = ['a', 'b', 'c'].map(x => `<a href="/recipes/dish-${x}">Dish ${x}</a>`).join('') + '<a href="/premium/exclusive-baking">Baking</a><a href="/howto/guide/turkey">Turkey</a>';
+  assert.deepEqual(pageLinks(html, 'https://www.bbcgoodfood.com/').map(l => l.url.split('/').pop()), ['dish-a', 'dish-b', 'dish-c']);
+});
