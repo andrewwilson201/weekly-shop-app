@@ -99,18 +99,26 @@ export function pageLinks(html, base) {
     const title = text(inner).slice(0, 140);
     if (!out.has(u.href) || (title && !out.get(u.href).title)) out.set(u.href, { title, url: u.href });
   }
-  const all = [...out.values()];
-  // Sites that keep recipes under /recipe/ or /recipes/ (BBC Good Food): only those,
-  // as the rest are guides, reviews and health pages.
-  const under = all.filter(l => /\/recipes?\/[^/]{4,}/i.test(new URL(l.url).pathname));
-  return under.length >= 3 ? under : all;
+  return preferRecipePaths([...out.values()]);
 }
+// Sites that keep recipes under /recipe/ or /recipes/ (BBC Good Food): only those,
+// as the rest are guides, reviews and health pages.
+const underRecipes = links => links.filter(l => /\/recipes?\/[^/]{4,}/i.test(new URL(l.url).pathname));
+const preferRecipePaths = all => { const under = underRecipes(all); return under.length >= 3 ? under : all; };
 export async function browseRecipes(url, { read = get } = {}) {
   if (process.env.FEEDS_FAKE) return fakeBrowse(url);
   let page = url;
   if (/\/(rss|feed)(\/|$)|\.xml$/i.test(new URL(url).pathname)) page = new URL('/', url).href;
   const r = await read(page);
-  return pageLinks(r.body, r.url || page);
+  let links = pageLinks(r.body, r.url || page);
+  // Some listing pages are filled in by the browser and carry few recipe links
+  // (BBC Good Food's /recipes): the front page usually has today's recipes.
+  const home = new URL('/', r.url || page).href;
+  if (underRecipes(links).length < 3 && home !== (r.url || page)) {
+    try { const f = await read(home); const seen = new Set(links.map(l => l.url)); links = preferRecipePaths([...links, ...pageLinks(f.body, f.url || home).filter(l => !seen.has(l.url))]); }
+    catch { /* keep what the page had */ }
+  }
+  return links;
 }
 function fakeBrowse(src) {
   const host = hostOf(src);
