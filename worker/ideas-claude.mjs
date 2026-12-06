@@ -5,7 +5,7 @@
 // back to the rule-based pickIdeas in js/plan.js.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { wouldNot, IDEA_MIX, mixFor, roundRobin } from '../js/plan.js';
+import { wouldNot, isIdea, IDEA_MIX, mixFor, roundRobin } from '../js/plan.js';
 
 const MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 
@@ -51,7 +51,7 @@ const SCHEMA = {
         required: ['existing_id', 'recipe_url', 'name', 'reason', 'time', 'protein', 'cuisine', 'tags', 'ingredients'],
         properties: {
           existing_id: { type: 'string', description: 'id of a meal from the library, or "" for a new dish' },
-          recipe_url: { type: 'string', description: 'For a recipe from the "New on their recipe sites" list: its url, exactly as given. Otherwise ""' },
+          recipe_url: { type: 'string', description: 'For a recipe from the "From their recipe sites" list: its url, exactly as given. Otherwise ""' },
           name: { type: 'string' },
           reason: { type: 'string', description: 'One short sentence for the family on why this is suggested this week' },
           time: { type: 'string', description: 'About how long it takes to make, start to finish, e.g. "25 min" or "1 hr 15 min"' },
@@ -90,7 +90,7 @@ export function systemPrompt(mix = { sites: 0, fresh: 5, favourites: 5, total: 1
   const sources = [
     mix.favourites ? `- Exactly ${mix.favourites} from their meal library (existing_id set): dishes they've had before. Favour their favourites and ones they'd make again.` : '- None from their meal library: every idea is a new dish.',
     mix.fresh ? `- Exactly ${mix.fresh} new dish${mix.fresh === 1 ? '' : 'es'} you choose (existing_id "" and recipe_url ""), chosen to suit what they evidently like but stretching them a little. Don't offer a variation of something already among the ideas or in their library.` : '- No new dishes of your own.',
-    mix.sites ? `- Exactly ${mix.sites} from the recipes newly published on their chosen recipe sites (listed in the message), as new dishes with recipe_url set to the recipe's url and the name as published. Spread them across the sites: one from each site before a second from any, choosing the one that best suits this family and the season from each, and the newer one when two suit equally. List their ingredients as for any new dish.` : '',
+    mix.sites ? `- Exactly ${mix.sites} from the recipes on their chosen recipe sites (listed in the message; prefer newly published ones), as new dishes with recipe_url set to the recipe's url and the name as published. Spread them across the sites: one from each site before a second from any, choosing the one that best suits this family and the season from each, and the newer one when two suit equally. List their ingredients as for any new dish.` : '',
   ].filter(Boolean).join('\n');
   return `You plan the weekly dinners for a family's online Sainsbury's shop. Each time you offer ${n} dinner idea${n === 1 ? '' : 's'}; the family picks as many as they need.
 
@@ -131,7 +131,9 @@ export async function claudeIdeas({ meals, weeks, skippedStaples = [], notes = '
   if (!process.env.ANTHROPIC_API_KEY) return null;
   const client = new Anthropic();
   const byId = new Map(meals.map(m => [m.id, m]));
-  const library = meals.filter(m => !m.archived).map(m => ({
+  // Old suggestions nobody picked aren't part of their library (they'd show
+  // as "New from Claude" and take a favourite's place).
+  const library = meals.filter(m => !m.archived && !isIdea(m)).map(m => ({
     id: m.id, name: m.name, tags: m.tags || [], times_picked: m.timesChosen || 0, last_picked: m.lastChosen || null,
     // "Would you make it again?" answers after cooking, newest last.
     ...((m.verdicts || []).length ? { after_cooking: m.verdicts.slice(-3).map(v => `${v.again ? 'would make again' : 'would NOT make again'}${v.note ? `: ${v.note}` : ''}`) } : {}),
@@ -151,9 +153,9 @@ export async function claudeIdeas({ meals, weeks, skippedStaples = [], notes = '
     `Meal library (JSON):\n${JSON.stringify(library)}`,
     `Recent shops, newest first (JSON):\n${JSON.stringify(history)}`,
     offeredRecently.length ? `Offered in the last 3 weeks: ${offeredRecently.join('; ')}` : '',
-    featured.length ? `New on their recipe sites in the last week, newest first (JSON):\n${JSON.stringify(featured.map(f => ({ site: f.source, title: f.title, url: f.url, published: f.published?.slice(0, 10), summary: f.summary })))}` : '',
+    featured.length ? `From their recipe sites: new in the last week (with a published date, newest first), then other recipes from sites with nothing new (JSON):\n${JSON.stringify(featured.map(f => ({ site: f.source, title: f.title, url: f.url, published: f.published?.slice(0, 10) || null, summary: f.summary })))}` : '',
     skippedStaples.length ? `Regular items they've been leaving out of the shop lately: ${skippedStaples.join(', ')}` : '',
-    `Give exactly ${mix.total} ideas: ${[mix.favourites && `${mix.favourites} from the library`, mix.fresh && `${mix.fresh} new of your own`, mix.sites && `${mix.sites} from the recipe sites`].filter(Boolean).join(', ')}, following the variety rules. Use existing_id for library meals (with an empty ingredients list), and "" for new dishes.`,
+    `Give exactly ${mix.total} ideas: ${[mix.favourites && `${mix.favourites} from the library (meals they've had before: times_picked above 0 where there are enough)`, mix.fresh && `${mix.fresh} new of your own`, mix.sites && `${mix.sites} from the recipe sites`].filter(Boolean).join(', ')}, following the variety rules. Use existing_id for library meals (with an empty ingredients list), and "" for new dishes.`,
   ].filter(Boolean).join('\n\n');
 
   const response = await client.beta.messages.create({
@@ -187,12 +189,13 @@ export function validate(ideas, byId, featured = [], mix = null) {
     if (p && !feedUrls.has(i.recipe_url) && (perProtein[p] || 0) >= perProteinMax + (p === 'vegetarian' ? 1 : 0)) continue;
     let idea = null;
     if (i.existing_id && byId.has(i.existing_id)) {
-      // Never a dinner they said they wouldn't make again.
-      if (seen.has(i.existing_id) || wouldNot(byId.get(i.existing_id))) continue;
+      // Never a dinner they said they wouldn't make again, nor an old suggestion nobody picked.
+      if (seen.has(i.existing_id) || wouldNot(byId.get(i.existing_id)) || isIdea(byId.get(i.existing_id))) continue;
       idea = { kind: 'favourites', id: i.existing_id, reason: i.reason, ...(i.time ? { time: i.time } : {}) };
     } else if (!i.existing_id && i.name && i.ingredients?.length) {
       const dup = [...byId.values()].find(m => m.name.toLowerCase() === i.name.toLowerCase());
-      if (dup) { if (!seen.has(dup.id) && !wouldNot(dup)) idea = { kind: 'favourites', id: dup.id, reason: i.reason, ...(i.time ? { time: i.time } : {}) }; }
+      // A new dish with the same name as an old unpicked suggestion is still a new idea.
+      if (dup) { if (!seen.has(dup.id) && !wouldNot(dup)) idea = { kind: isIdea(dup) ? 'fresh' : 'favourites', id: dup.id, reason: i.reason, ...(i.time ? { time: i.time } : {}) }; }
       else {
         const f = feedUrls.get(i.recipe_url);
         // A recipe from a site already in the library (an earlier week) is offered again rather than added twice.

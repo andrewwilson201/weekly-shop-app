@@ -178,7 +178,7 @@ await a.click('button:has-text("Ask Claude for fresh ideas")');
 await a.waitForSelector('text=Claude is thinking');
 await new Promise(r => spawn(process.execPath, ['worker/run.mjs', 'check'], { env: { ...env, CLAUDE_FAKE: '1', FEEDS_FAKE: '1' }, stdio: 'inherit' }).on('exit', r));
 await a.waitForSelector('text=Pretend new dish', { timeout: 15000 });
-assert(await a.isVisible('text=New on The Guardian'), "one idea from the Guardian's recipes this week");
+assert(await a.isVisible('text=From The Guardian'), "one idea from the Guardian's recipes this week");
 assert(await a.isVisible('text=Pretend theguardian.com recipe'), 'the recipe site idea is shown');
 {
   const card = a.locator('.meal', { hasText: 'Pretend theguardian.com recipe' });

@@ -1,10 +1,10 @@
 // Next shop: the delivery day and the dinners for the shop being planned.
-import * as S from '../store.js?v=17';
-import { addDays, pickIdeas, ideaMix, awayOn, isIdea, planDate, kidsNote } from '../plan.js?v=17';
-import { icon, tile, avatar } from '../ui.js?v=17';
-import { st, esc, money, fmtDay, today, plural, head, section, empty, run, keep, routes, actions } from '../core.js?v=17';
-import { importLink } from './meals.js?v=17';
-import { mealById, plan, planId, savePlan, planOrder, activeOrder, nextDelivery, orderLine, slotText, flow, stillToCook, askRecipe } from '../state.js?v=17';
+import * as S from '../store.js?v=18';
+import { addDays, pickIdeas, ideaMix, awayOn, isIdea, planDate, kidsNote } from '../plan.js?v=18';
+import { icon, tile, avatar } from '../ui.js?v=18';
+import { st, esc, money, fmtDay, today, plural, head, section, empty, run, keep, routes, actions } from '../core.js?v=18';
+import { importLink } from './meals.js?v=18';
+import { mealById, plan, planId, savePlan, planOrder, activeOrder, nextDelivery, orderLine, slotText, flow, stillToCook, askRecipe } from '../state.js?v=18';
 
 const NEEDS_YOU = ['need_code', 'choose_slot', 'review', 'needs_you'];
 // "35 mins" on an idea card: from its recipe, or Claude's estimate.
@@ -58,7 +58,7 @@ routes.week = () => {
   w.offered.forEach(id => {
     const m = mealById(id); if (!m) return;
     const p = picks[id];
-    const tag = w.from?.[id] && !m.timesChosen ? `<span class="chip new">${icon('link')} New on ${esc(w.from[id])}</span>` : m.timesChosen ? `<span class="chip fav">${icon('star')} Picked ${m.timesChosen}×</span>` : m.addedBy?.name === 'Claude' ? `<span class="chip new">${icon('sparkle')} New from Claude</span>` : '<span class="chip">New</span>';
+    const tag = w.from?.[id] && !m.timesChosen ? `<span class="chip new">${icon('link')} From ${esc(w.from[id])}</span>` : m.timesChosen ? `<span class="chip fav">${icon('star')} Picked ${m.timesChosen}×</span>` : m.addedBy?.name === 'Claude' ? `<span class="chip new">${icon('sparkle')} New from Claude</span>` : '<span class="chip">New</span>';
     const time = mealTime(m);
     html += `<button class="meal${p ? ' on' : ''}" data-act="pick" data-id="${esc(id)}" aria-pressed="${p ? 'true' : 'false'}">
       ${tile(m)}

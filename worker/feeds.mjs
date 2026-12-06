@@ -79,6 +79,52 @@ async function readSource(url) {
   throw new Error('couldn\'t find a recipe feed on that site');
 }
 
+// When a site's feed has no new recipes (BBC Good Food's feed is mostly
+// articles), recipes can still be picked from its pages: the address in
+// Settings (or the site's front page, for a feed address) is read and the
+// links that could be recipe pages are kept. Whether one really is a recipe
+// is checked later by reading it (it needs an ingredient list).
+const NOT_RECIPE = /\/(category|categories|collection|collections|tag|tags|author|authors|page|about|search|feed|rss|privacy|cookies|contact|terms|newsletter|subscribe|login|signin|register|account|shop|video|videos|podcast|podcasts|travel|review|reviews|howto|guide|guides|health|wellness|feature|features|premium|magazine|cookbook|cookbooks|wp-content|wp-json|cdn-cgi)(\/|$)|\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i;
+export function pageLinks(html, base) {
+  let host; try { host = new URL(base).hostname; } catch { return []; }
+  const out = new Map();
+  for (const [, href, inner] of html.matchAll(/<a\b[^>]*?href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    let u; try { u = new URL(href.replace(/&amp;/g, '&'), base); } catch { continue; }
+    if (u.hostname !== host || !/^https?:$/.test(u.protocol)) continue;
+    u.search = ''; u.hash = '';
+    const path = u.pathname.replace(/\/+$/, '');
+    // A recipe page has a slug of its own: not the front page, not a listing.
+    if (!path || path.split('/').filter(Boolean).every(x => x.length < 4) || NOT_RECIPE.test(path) || u.href === new URL(base).href) continue;
+    if (path === new URL(base).pathname.replace(/\/+$/, '')) continue;
+    const title = text(inner).slice(0, 140);
+    if (!out.has(u.href) || (title && !out.get(u.href).title)) out.set(u.href, { title, url: u.href });
+  }
+  return preferRecipePaths([...out.values()]);
+}
+// Sites that keep recipes under /recipe/ or /recipes/ (BBC Good Food): only those,
+// as the rest are guides, reviews and health pages.
+const underRecipes = links => links.filter(l => /\/recipes?\/[^/]{4,}/i.test(new URL(l.url).pathname));
+const preferRecipePaths = all => { const under = underRecipes(all); return under.length >= 3 ? under : all; };
+export async function browseRecipes(url, { read = get } = {}) {
+  if (process.env.FEEDS_FAKE) return fakeBrowse(url);
+  let page = url;
+  if (/\/(rss|feed)(\/|$)|\.xml$/i.test(new URL(url).pathname)) page = new URL('/', url).href;
+  const r = await read(page);
+  let links = pageLinks(r.body, r.url || page);
+  // Some listing pages are filled in by the browser and carry few recipe links
+  // (BBC Good Food's /recipes): the front page usually has today's recipes.
+  const home = new URL('/', r.url || page).href;
+  if (underRecipes(links).length < 3 && home !== (r.url || page)) {
+    try { const f = await read(home); const seen = new Set(links.map(l => l.url)); links = preferRecipePaths([...links, ...pageLinks(f.body, f.url || home).filter(l => !seen.has(l.url))]); }
+    catch { /* keep what the page had */ }
+  }
+  return links;
+}
+function fakeBrowse(src) {
+  const host = hostOf(src);
+  return [{ title: 'Pretend older recipe: fish pie', url: `https://${host}/recipes/older-fish-pie` }];
+}
+
 // Recent recipes for each source, newest first. A site that fails is reported
 // in status and left out; it never stops the week's ideas.
 // Returns { recipes: [{ source, title, url, published, summary }], status: [{ url, ok, note }] }.

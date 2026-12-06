@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFeed, feedLink, isFeed, recentRecipes, recipeSources, DEFAULT_SOURCES } from '../worker/feeds.mjs';
+import { parseFeed, feedLink, isFeed, pageLinks, recentRecipes, recipeSources, DEFAULT_SOURCES } from '../worker/feeds.mjs';
 import { validate } from '../worker/ideas-claude.mjs';
 
 const RSS = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Recipes | The Guardian</title>
@@ -53,4 +53,22 @@ test('a site recipe from Claude keeps its link and survives the protein rule', (
   assert.equal(out.length, 3);
   assert.equal(out[2].from, 'The Guardian');
   assert.equal(out[2].meal.source, 'https://g.example/chicken');
+});
+
+test('finds links that could be recipes on a site page', () => {
+  const html = `<a href="/recipes/easy-chicken-curry">Easy chicken curry</a>
+    <a href="/recipes/collection/quick-dinners">Quick dinners</a>
+    <a href="https://www.bbcgoodfood.com/recipes/easy-chicken-curry?x=1">dup</a>
+    <a href="/travel/amsterdam-48-hours">Amsterdam</a>
+    <a href="https://other.com/recipes/pie">elsewhere</a>
+    <a href="/">Home</a><a href="/recipes">All recipes</a>
+    <a href="/creamy-tuscan-chicken/">Creamy Tuscan chicken</a>`;
+  const links = pageLinks(html, 'https://www.bbcgoodfood.com/recipes');
+  assert.deepEqual(links.map(l => l.url), ['https://www.bbcgoodfood.com/recipes/easy-chicken-curry', 'https://www.bbcgoodfood.com/creamy-tuscan-chicken/']);
+  assert.equal(links[0].title, 'Easy chicken curry');
+});
+
+test('keeps to /recipes/ links when a site has them', () => {
+  const html = ['a', 'b', 'c'].map(x => `<a href="/recipes/dish-${x}">Dish ${x}</a>`).join('') + '<a href="/premium/exclusive-baking">Baking</a><a href="/howto/guide/turkey">Turkey</a>';
+  assert.deepEqual(pageLinks(html, 'https://www.bbcgoodfood.com/').map(l => l.url.split('/').pop()), ['dish-a', 'dish-b', 'dish-c']);
 });
