@@ -23,7 +23,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { FakeSainsburys } from './fake.mjs';
 import { makeJobs } from './jobs.mjs';
 import { notify } from './notify.mjs';
-import { claudeUsual, claudeSwaps, claudeStandIn } from './ideas-claude.mjs';
+import { claudeUsual, claudeSwaps, claudeStandIn, claudeMatch } from './ideas-claude.mjs';
 import { households as allowedHouseholdDocs } from './access.mjs';
 import { countOutside } from './outside.mjs';
 
@@ -35,7 +35,7 @@ async function makeShop(opts) {
   const { Sainsburys: Real } = await import('./sainsburys.mjs');
   return new Real(opts);
 }
-import { iso, addDays, daysBetween, stapleStatus, upcomingOrders, ordersNear, heldSlot, bookedChoice, usualCandidates, searchTerms, cheapestSwap, priceChange } from '../js/plan.js';
+import { iso, addDays, daysBetween, stapleStatus, upcomingOrders, ordersNear, heldSlot, bookedChoice, usualCandidates, searchTerms, cheapestSwap, priceChange, fitsItem } from '../js/plan.js';
 
 // The worker's own key if it has one (database and notifications only), else the deploy key.
 const sa = process.env.WORKER_SERVICE_ACCOUNT || process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -233,24 +233,34 @@ async function processOrder({ h, ref }) {
     if (leftOut) await log(`Left out ${leftOut} staple${leftOut === 1 ? '' : 's'} bought in an order placed outside the app`);
     await pickUsual(h, lines, log);
     await pickCheaper(h, lines, shop, log);
+    // Stock is checked for the delivery time: Sainsbury's own site asks with the
+    // slot's start. Asking for midnight on the day (as before) refused things
+    // that were in stock by the delivery (Volvic, 6 Dec, for an evening slot).
+    // If Sainsbury's won't take the slot time, midnight is tried as before.
+    const pickAt = res?.slot?.start_time || null;
+    const addAt = async (uid, qty) => {
+      if (!pickAt) return shop.add(uid, qty, slotDate);
+      try { return await shop.add(uid, qty, slotDate, pickAt); }
+      catch (e) { if (e.status !== 400) throw e; return shop.add(uid, qty, slotDate); }
+    };
     await update({ lines });
     for (const line of lines) {
       if (line.result === 'outside') continue;
       try {
         let uid = line.uid;
         if (!uid) {
-          const hits = (await shop.search(line.search || line.name)).filter(p => p.available);
-          if (!hits.length) { line.result = 'not_found'; continue; }
-          uid = hits[0].uid; line.uid = uid; line.product = hits[0].name;
+          const hit = await findItem(h, shop, line);
+          if (!hit) { line.result = 'not_found'; continue; }
+          uid = hit.uid; line.uid = String(uid); line.product = hit.name;
         }
         try {
-          await shop.add(uid, line.qty || 1, slotDate);
+          await addAt(uid, line.qty || 1);
         } catch (e) {
           if (e.status !== 400) throw e;
           // A cheaper swap that won't go in: go back to the product it replaced.
           if (line.swap) {
             Object.assign(line, { uid: line.swap.fromUid, product: line.swap.from }); delete line.swap;
-            await shop.add(line.uid, line.qty || 1, slotDate);
+            await addAt(line.uid, line.qty || 1);
             line.result = 'added';
             continue;
           }
@@ -260,7 +270,7 @@ async function processOrder({ h, ref }) {
           const alt = await standIn(h, shop, line, uid);
           line.refused = e.detail || '';
           if (!alt) throw e;
-          await shop.add(alt.uid, line.qty || 1, slotDate);
+          await addAt(alt.uid, line.qty || 1);
           line.standIn = { from: line.product || line.name, fromUid: String(uid) };
           Object.assign(line, { uid: String(alt.uid), product: alt.name });
           await log(`${line.name}: the usual one wasn't available${e.detail ? ` (Sainsbury's said: ${e.detail})` : ''}, so it's ${alt.name}`);
@@ -551,6 +561,23 @@ async function standIn(h, shop, line, avoidUid) {
   return hits.find(p => String(p.uid) === pick) || null;
 }
 
+// A line with no product yet (a recipe ingredient they've never bought, or a
+// typed list item): the first search result that plainly is it (every word of
+// the ingredient in its name, and not another kind of thing: sweet potatoes
+// are not baby potatoes). Failing that, Claude picks one that is, or none.
+// Without Claude, a list item still takes the top result, as before; a recipe
+// ingredient is left out rather than guessed.
+async function findItem(h, shop, line, hits) {
+  try { hits = (hits || await shop.search(line.search || line.name, 12)).filter(p => p.available); } catch { return null; }
+  if (!hits.length) return null;
+  const fit = hits.find(p => fitsItem(line.name, p.name));
+  if (fit) return fit;
+  let pick = null;
+  try { pick = await claudeMatch({ item: line.name, options: hits.map(p => ({ u: String(p.uid), n: p.name })) }, h.data().notes || ''); } catch (e) { console.log(`Ingredient check failed: ${e.message}`); }
+  if (pick === null) return line.source === 'list' ? hits[0] : null;
+  return hits.find(p => String(p.uid) === pick) || null;
+}
+
 // Meal ingredients get "your usual" product: Claude picks from what the
 // household bought before (free range chicken if that's what they buy).
 // Anything it can't match is left to the shop's search.
@@ -588,7 +615,7 @@ async function pickCheaper(h, lines, shop, log) {
     if (l.keep || l.result === 'outside') continue;
     let hits;
     try { hits = await shop.search(l.search || searchTerms(l.product || l.name) || l.name, 12); } catch { continue; }
-    let ref = l.uid ? hits.find(p => String(p.uid) === String(l.uid)) : hits.find(p => p.available);
+    let ref = l.uid ? hits.find(p => String(p.uid) === String(l.uid)) : await findItem(h, shop, l, hits);
     if (!ref && l.uid && l.product) {
       try { ref = (await shop.search(l.product, 5)).find(p => String(p.uid) === String(l.uid)); } catch {}
     }

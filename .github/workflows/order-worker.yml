@@ -15,7 +15,6 @@ concurrency:
 
 jobs:
   work:
-    if: github.ref_name == 'main' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -39,20 +38,3 @@ jobs:
         run: npx playwright install --with-deps chromium
       - if: steps.check.outputs.work == 'yes'
         run: xvfb-run -a node worker/run.mjs
-
-  inspect:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'claude/project-thread-nc56ca'
-    runs-on: ubuntu-latest
-    env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci --omit=dev
-        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
-      - run: |
-          node tmp/inspect.mjs > out.json
-          openssl rand -hex 32 > k
-          openssl pkeyutl -encrypt -pubin -inkey tmp/pub.pem -in k | base64 -w0; echo; echo ====
-          openssl enc -aes-256-cbc -pbkdf2 -pass file:k -in out.json | base64 -w0; echo

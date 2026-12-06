@@ -274,7 +274,7 @@ export async function claudeUsual(asks) {
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     output_config: { effort: 'low', format: { type: 'json_schema', schema: USUAL_SCHEMA } },
-    system: `You help fill a family's Sainsbury's basket. Each ingredient comes from a recipe, with products the family has bought before (c = times bought, l = last bought). Pick the product that IS that ingredient and that the family usually buys: keep to their usual quality, origin and brand (for example free range or organic meat if that's what they buy), favouring what they buy often and recently. The product must be the ingredient itself, not something that only contains it: for "garlic" not garlic cream cheese, for "onions" not spring onions or pickled onions, for "parmesan" not a pasta dish. Pack size should suit one family meal. If none of them is the ingredient, return "".`,
+    system: `You help fill a family's Sainsbury's basket. Each ingredient comes from a recipe, with products the family has bought before (c = times bought, l = last bought). Pick the product that IS that ingredient and that the family usually buys: keep to their usual quality, origin and brand (for example free range or organic meat if that's what they buy), favouring what they buy often and recently. The product must be the ingredient itself, not something that only contains it: for "garlic" not garlic cream cheese, for "onions" not spring onions or pickled onions, for "parmesan" not a pasta dish, for "sweet potatoes" not baby, new or white potatoes. Pack size should suit one family meal. If none of them is the ingredient, return "".`,
     messages: [{ role: 'user', content: `Ingredients (JSON):\n${JSON.stringify(asks)}\n\nReturn a pick for every key.` }],
   });
   if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') throw new Error(`Claude stopped: ${response.stop_reason}`);
@@ -373,4 +373,26 @@ export async function claudeRecipe(meal, notes = '') {
   const clean = a => (a || []).map(x => String(x).trim()).filter(Boolean);
   if (!clean(r.steps).length) return null;
   return { servings: String(r.servings || ''), time: String(r.time || ''), lines: clean(r.lines), steps: clean(r.steps), by: 'claude' };
+}
+
+// A recipe ingredient with no usual product, when none of the shop's search
+// results plainly is it (the words don't all match): which of them, if any,
+// is the ingredient itself. Returns a uid, "" when none is, or null without a key.
+export async function claudeMatch(ask, notes = '') {
+  if (!ask.options?.length) return '';
+  if (process.env.CLAUDE_FAKE) return ask.options[0].u;
+  if (!process.env.ANTHROPIC_API_KEY) return null;
+  const response = await new Anthropic().beta.messages.create({
+    model: MODEL,
+    max_tokens: 4000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: STANDIN_SCHEMA } },
+    system: `You help fill a family's Sainsbury's basket from a recipe. Pick the option from the shop's search results that IS the recipe ingredient, as the recipe means it. Never a different vegetable, cut or product that only shares a word with it: sweet potatoes are not potatoes (baby, new or white), spring onions are not onions, coconut milk is not milk, chicken stock is not chicken. Not something that only contains it (garlic, not garlic bread). A pack size that suits one family meal is best. The household's own notes come first. If none of the options is the ingredient, return "".`,
+    messages: [{ role: 'user', content: `${notes ? `Household notes:\n${notes}\n\n` : ''}Ingredient (JSON):\n${JSON.stringify(ask)}` }],
+  });
+  if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') throw new Error(`Claude stopped: ${response.stop_reason}`);
+  const out = JSON.parse(response.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+  const uid = String(out.uid || '');
+  return ask.options.some(o => o.u === uid) ? uid : '';
 }
