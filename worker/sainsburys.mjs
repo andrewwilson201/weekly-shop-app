@@ -142,9 +142,10 @@ export class Sainsburys {
     return this.api('GET', '/basket/v2/basket', { params }).catch(() => this.api('GET', '/basket/v2/basket', { params: { store_number: this.store } }));
   }
 
-  async add(uid, quantity, slotDate) {
+  // pickAt: the slot's start time, so stock is checked for the delivery (else midnight that day).
+  async add(uid, quantity, slotDate, pickAt) {
     return this.api('POST', '/basket/v2/basket/item', {
-      params: { pick_time: `${slotDate}T00:00:00Z`, store_number: this.store, slot_booked: 'true' },
+      params: { pick_time: pickAt || `${slotDate}T00:00:00Z`, store_number: this.store, slot_booked: 'true' },
       body: { product_uid: String(uid), quantity, uom: 'ea', selected_catchweight: '' },
     });
   }

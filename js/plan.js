@@ -350,11 +350,43 @@ export function recordBought(products = [], uid, name, date) {
 // Past products that might be a recipe ingredient, for Claude to choose from:
 // ones matching all its words, then ones matching its last word ("Baby
 // potatoes" also offers the other potatoes they buy).
+// Pack sizes in the recipe's wording ("Sweet potatoes 1kg") are dropped first,
+// or nothing would match. Products of a different kind ("Baby potatoes" for
+// "Sweet potatoes") are never offered.
 export function usualCandidates(item, products = [], max = 15) {
-  const w = words(item);
-  const out = [...matchUsual(item, products, max)];
+  const clean = itemName(item);
+  const w = words(clean);
+  const out = [...matchUsual(clean, products, max)];
   if (w.length > 1) for (const p of matchUsual(w[w.length - 1], products, max)) if (!out.includes(p)) out.push(p);
-  return out.slice(0, max);
+  return out.filter(p => sameKind(clean, p.n)).slice(0, max);
+}
+
+// A recipe ingredient's name without pack sizes, counts or "tin"/"pack"
+// words: "Sweet potatoes 1kg" → "Sweet potatoes", "Sweetcorn tin" → "Sweetcorn".
+const FILLER = new Set(['tin', 'tins', 'tinned', 'can', 'cans', 'canned', 'jar', 'jars', 'pack', 'packs', 'packet', 'bag', 'bags', 'bottle', 'bottles', 'carton', 'fresh', 'large', 'small', 'medium', 'of', 'a', 'some', 'sainsburys', 'sainsbury']);
+export function itemName(item = '') {
+  return words(searchTerms(item)).filter(w => !FILLER.has(w) && !/^\d/.test(w)).join(' ');
+}
+
+// Things whose name contains another thing's name but which aren't that thing.
+// A product with one of these must have been asked for with it, and the other
+// way round: sweet potatoes are not potatoes, coconut milk is not milk.
+const KINDS = ['sweet potato', 'spring onion', 'coconut milk', 'almond milk', 'oat milk', 'soya milk', 'coconut cream', 'cream cheese', 'sweet chilli', 'tomato puree', 'tomato ketchup', 'potato chip', 'potato crisp', 'potato ring', 'chicken stock', 'beef stock', 'vegetable stock', 'garlic bread', 'onion ring', 'fish finger', 'fish cake', 'egg noodle', 'rice noodle', 'baking powder', 'icing sugar'];
+const hasKind = (text, k) => (' ' + words(text).map(stem).join(' ') + ' ').includes(' ' + k.split(' ').map(stem).join(' ') + ' ');
+export function sameKind(item, productName = '') {
+  return KINDS.every(k => hasKind(item, k) === hasKind(productName, k) || !k.split(' ').some(w => hasKind(item, w)));
+}
+
+// Is this shop product the recipe ingredient itself? Every word of the
+// ingredient (sizes and "tin" words dropped) must be in the product's name,
+// and it mustn't be a different kind of thing (sweet potatoes for potatoes).
+// "Sweet potatoes 1kg" fits "Sainsbury's Sweet Potato 1.25kg", not
+// "Sainsbury's 1kg Baby Potatoes".
+export function fitsItem(item, productName = '') {
+  const want = words(itemName(item)).map(stem);
+  if (!want.length) return true;
+  const have = new Set(words(productName).map(stem));
+  return want.every(w => have.has(w)) && sameKind(itemName(item), productName);
 }
 
 // ---------- Cheaper swaps ----------

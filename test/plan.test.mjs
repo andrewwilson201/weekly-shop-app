@@ -341,3 +341,25 @@ test('a slot reserved in the Sainsbury\'s app, and when a booking is used withou
   assert.equal(bookedChoice([sun], held, '2026-11-22', true), null, 'two bookings: asked');
   assert.deepEqual(bookedChoice([xmas], null, '2026-12-23', true).id, '9');
 });
+
+test('recipe ingredients only match products of the same kind', async () => {
+  const { usualCandidates, fitsItem, itemName } = await import('../js/plan.js');
+  const P = [
+    { u: '1', n: "Sainsbury's 1kg Baby Potatoes", c: 15, l: '2026-12-06' },
+    { u: '2', n: "Sainsbury's Sweet Potato 1.25kg", c: 1, l: '2026-01-07' },
+    { u: '3', n: "Sainsbury's 2kg White Potatoes", c: 4, l: '2026-07-07' },
+    { u: '4', n: 'Kettle 130g Sea Salt Potato Chips', c: 2, l: '2026-08-20' },
+  ];
+  assert.equal(itemName('Sweet potatoes 1kg'), 'sweet potatoes');
+  assert.equal(itemName('Sweetcorn tin'), 'sweetcorn');
+  // 6 Dec 2026: "Sweet potatoes 1kg" became baby potatoes.
+  assert.deepEqual(usualCandidates('Sweet potatoes 1kg', P).map(p => p.u), ['2']);
+  assert.deepEqual(usualCandidates('Baby potatoes', P).map(p => p.u), ['1', '3']);
+  assert.equal(fitsItem('Sweet potatoes 1kg', "Sainsbury's 1kg Baby Potatoes"), false);
+  assert.equal(fitsItem('Sweet potatoes 1kg', "Sainsbury's Sweet Potato 1.25kg"), true);
+  assert.equal(fitsItem('Potatoes', "Sainsbury's Sweet Potato 1.25kg"), false);
+  assert.equal(fitsItem('Onion', "Sainsbury's Brown Onions x3"), true);
+  assert.equal(fitsItem('Onion', "Sainsbury's Spring Onions 100g"), false);
+  assert.equal(fitsItem('Milk', 'Alpro Coconut Milk 1L'), false);
+  assert.equal(fitsItem('Sweetcorn tin', "Sainsbury's Sweetcorn in Water 326g"), true);
+});
