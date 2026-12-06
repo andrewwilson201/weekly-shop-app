@@ -6,7 +6,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { fetchRecipe, recipeFrom } from './recipe.mjs';
 import { claudeIdeas, claudeIngredients, claudeRecipe } from './ideas-claude.mjs';
-import { recentRecipes, recipeSources, hostOf } from './feeds.mjs';
+import { recentRecipes, recipeSources, hostOf, browseRecipes } from './feeds.mjs';
 import { pickIdeas, ideaMix, mixFor, roundRobin, iso, currentPlanId, SKIPS_TO_SUGGEST, learnStaple, recordBought } from '../js/plan.js';
 
 export function makeJobs(db) {
@@ -131,11 +131,36 @@ async function siteRecipes(h, meals, keep, want = 3) {
         found.push({ ...f, page: pageMeal(r) });
       });
     }
+    // A site whose feed gave no recipes (only articles, or nothing new this
+    // week): pick from the recipes on its pages instead, in a random order so
+    // it isn't the same few every time.
+    const browsed = {};
+    const per = Math.max(1, Math.ceil(enough / sources.length));
+    await Promise.all(sources.map(async s => {
+      const name = s.name || hostOf(s.url);
+      if ((checked[name]?.ok || 0) > 0 || !status.find(x => x.url === s.url)?.ok) return;
+      let links;
+      try { links = await browseRecipes(s.url); } catch (e) { console.log(`Couldn't read ${name}'s pages: ${e.message}`); return; }
+      const tried = new Set(fresh.map(f => f.url));
+      const pool = links.filter(l => !seen.has(l.url) && !tried.has(l.url)).sort(() => Math.random() - 0.5);
+      const b = browsed[name] = { ok: 0 };
+      for (let i = 0; i < pool.length && i < 12 && b.ok < per; i += 3) {
+        const batch = pool.slice(i, Math.min(i + 3, 12));
+        const pages = await Promise.all(batch.map(l => readRecipe(l.url).catch(e => ({ error: e.message }))));
+        batch.forEach((l, k) => {
+          const r = pages[k];
+          if (b.ok >= per || r.error || !r.ingredients?.length) return;
+          b.ok++;
+          found.push({ source: name, title: r.name || l.title, url: l.url, published: null, summary: '', older: true, page: pageMeal(r) });
+        });
+      }
+    }));
     const at = new Date().toISOString();
     await h.ref.set({ recipeSourceStatus: status.map(s => {
       const name = sources.find(x => x.url === s.url)?.name || hostOf(s.url);
-      const c = checked[name];
-      return { ...s, ...(c ? { note: `${s.note}, ${plural(c.ok, 'recipe')} in the ${c.tried} checked` } : {}), at };
+      const c = checked[name], b = browsed[name];
+      const note = [s.note, c && `${plural(c.ok, 'recipe')} in the ${c.tried} checked`, b && (b.ok ? `picked ${b.ok} from the site's recipes instead` : "couldn't find recipes on the site's page either")].filter(Boolean).join(', ');
+      return { ...s, note, at };
     }) }, { merge: true });
     return found.slice(0, enough);
   } catch (e) {
@@ -175,7 +200,7 @@ async function addSiteRecipes(h, featured, offered, keep, reasons, from, usedUrl
     for (let k = offered.length - 1; k >= keep.length; k--) if (!from[offered[k]] && !keep.includes(offered[k])) { at = k; break; }
     if (offered.length >= total && at >= 0) offered[at] = doc.id; else offered.push(doc.id);
     from[doc.id] = f.source; usedUrls.add(f.url);
-    reasons[doc.id] = `New on ${f.source} this week.`;
+    reasons[doc.id] = f.older ? `A recipe from ${f.source}.` : `New on ${f.source} this week.`;
     have++;
   }
 }

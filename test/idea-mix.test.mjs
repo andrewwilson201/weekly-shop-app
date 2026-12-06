@@ -46,7 +46,7 @@ test('the prompt asks for the numbers set', () => {
   const p = systemPrompt({ sites: 3, fresh: 3, favourites: 4, total: 10 });
   assert.match(p, /Exactly 4 from their meal library/);
   assert.match(p, /Exactly 3 new dishes/);
-  assert.match(p, /Exactly 3 from the recipes newly published/);
+  assert.match(p, /Exactly 3 from the recipes on their chosen recipe sites/);
   assert.match(p, /one from each site before a second/);
   assert.match(p, /always keep 1 or 2 that go against it/);
   const none = systemPrompt({ sites: 0, fresh: 6, favourites: 0, total: 6 });

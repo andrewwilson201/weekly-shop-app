@@ -51,7 +51,7 @@ const SCHEMA = {
         required: ['existing_id', 'recipe_url', 'name', 'reason', 'time', 'protein', 'cuisine', 'tags', 'ingredients'],
         properties: {
           existing_id: { type: 'string', description: 'id of a meal from the library, or "" for a new dish' },
-          recipe_url: { type: 'string', description: 'For a recipe from the "New on their recipe sites" list: its url, exactly as given. Otherwise ""' },
+          recipe_url: { type: 'string', description: 'For a recipe from the "From their recipe sites" list: its url, exactly as given. Otherwise ""' },
           name: { type: 'string' },
           reason: { type: 'string', description: 'One short sentence for the family on why this is suggested this week' },
           time: { type: 'string', description: 'About how long it takes to make, start to finish, e.g. "25 min" or "1 hr 15 min"' },
@@ -90,7 +90,7 @@ export function systemPrompt(mix = { sites: 0, fresh: 5, favourites: 5, total: 1
   const sources = [
     mix.favourites ? `- Exactly ${mix.favourites} from their meal library (existing_id set): dishes they've had before. Favour their favourites and ones they'd make again.` : '- None from their meal library: every idea is a new dish.',
     mix.fresh ? `- Exactly ${mix.fresh} new dish${mix.fresh === 1 ? '' : 'es'} you choose (existing_id "" and recipe_url ""), chosen to suit what they evidently like but stretching them a little. Don't offer a variation of something already among the ideas or in their library.` : '- No new dishes of your own.',
-    mix.sites ? `- Exactly ${mix.sites} from the recipes newly published on their chosen recipe sites (listed in the message), as new dishes with recipe_url set to the recipe's url and the name as published. Spread them across the sites: one from each site before a second from any, choosing the one that best suits this family and the season from each, and the newer one when two suit equally. List their ingredients as for any new dish.` : '',
+    mix.sites ? `- Exactly ${mix.sites} from the recipes on their chosen recipe sites (listed in the message; prefer newly published ones), as new dishes with recipe_url set to the recipe's url and the name as published. Spread them across the sites: one from each site before a second from any, choosing the one that best suits this family and the season from each, and the newer one when two suit equally. List their ingredients as for any new dish.` : '',
   ].filter(Boolean).join('\n');
   return `You plan the weekly dinners for a family's online Sainsbury's shop. Each time you offer ${n} dinner idea${n === 1 ? '' : 's'}; the family picks as many as they need.
 
@@ -153,7 +153,7 @@ export async function claudeIdeas({ meals, weeks, skippedStaples = [], notes = '
     `Meal library (JSON):\n${JSON.stringify(library)}`,
     `Recent shops, newest first (JSON):\n${JSON.stringify(history)}`,
     offeredRecently.length ? `Offered in the last 3 weeks: ${offeredRecently.join('; ')}` : '',
-    featured.length ? `New on their recipe sites in the last week, newest first (JSON):\n${JSON.stringify(featured.map(f => ({ site: f.source, title: f.title, url: f.url, published: f.published?.slice(0, 10), summary: f.summary })))}` : '',
+    featured.length ? `From their recipe sites: new in the last week (with a published date, newest first), then other recipes from sites with nothing new (JSON):\n${JSON.stringify(featured.map(f => ({ site: f.source, title: f.title, url: f.url, published: f.published?.slice(0, 10) || null, summary: f.summary })))}` : '',
     skippedStaples.length ? `Regular items they've been leaving out of the shop lately: ${skippedStaples.join(', ')}` : '',
     `Give exactly ${mix.total} ideas: ${[mix.favourites && `${mix.favourites} from the library (meals they've had before: times_picked above 0 where there are enough)`, mix.fresh && `${mix.fresh} new of your own`, mix.sites && `${mix.sites} from the recipe sites`].filter(Boolean).join(', ')}, following the variety rules. Use existing_id for library meals (with an empty ingredients list), and "" for new dishes.`,
   ].filter(Boolean).join('\n\n');
