@@ -69,7 +69,8 @@ async function makeIdeasInner(h, wid, madeBy, keep) {
         if (i.meal) {
           // A recipe from a site: use the page's own ingredient list when it has one.
           // (already read when the sites were checked, so no second fetch).
-          if (i.meal.source) { const f = featured.find(x => x.url === i.meal.source); Object.assign(i.meal, f?.page || await fromPage(i.meal.source)); }
+          // The feed's title stays the name, as before.
+          if (i.meal.source) { const f = featured.find(x => x.url === i.meal.source); const { name, ...page } = f?.page || await fromPage(i.meal.source); Object.assign(i.meal, page); }
           const doc = h.ref.collection('meals').doc(); id = doc.id;
           // idea: kept out of the meal library until someone picks it.
           b.set(doc, { ...i.meal, idea: true, timesChosen: 0, createdAt: FieldValue.serverTimestamp(), addedBy: { name: 'Claude' } });
