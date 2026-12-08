@@ -1,9 +1,9 @@
 // Order history: every order placed through the app, with spend by month and
 // what the offer swaps saved.
-import * as S from '../store.js?v=18';
-import { icon } from '../ui.js?v=18';
-import { st, esc, money, fmtDay, plural, head, section, empty, render, routes } from '../core.js?v=18';
-import { olderOrders, slotText } from '../state.js?v=18';
+import * as S from '../store.js?v=19';
+import { icon } from '../ui.js?v=19';
+import { st, esc, money, fmtDay, plural, head, section, empty, render, routes } from '../core.js?v=19';
+import { olderOrders, slotText } from '../state.js?v=19';
 
 let loaded = null, loading = false, failed = '';
 function load() {

@@ -1,9 +1,9 @@
 // Settings: the household, notifications, the order helper, and data.
-import * as S from '../store.js?v=18';
-import { iso, ideaMix, MIX_MAX, MIX_TOTAL_MAX } from '../plan.js?v=18';
-import { icon, avatar } from '../ui.js?v=18';
-import { st, esc, fmtDay, today, head, section, run, render, toast, hostOf, keep, toMillis, routes, actions } from '../core.js?v=18';
-import { activeOrder, householdServes, startOrder, startCheck } from '../state.js?v=18';
+import * as S from '../store.js?v=19';
+import { iso, ideaMix, MIX_MAX, MIX_TOTAL_MAX } from '../plan.js?v=19';
+import { icon, avatar } from '../ui.js?v=19';
+import { st, esc, fmtDay, today, head, section, run, render, toast, hostOf, keep, toMillis, routes, actions } from '../core.js?v=19';
+import { activeOrder, householdServes, startOrder, startCheck } from '../state.js?v=19';
 
 routes.settings = () => {
   const h = st.household;
