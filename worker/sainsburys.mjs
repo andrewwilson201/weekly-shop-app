@@ -229,25 +229,56 @@ export class Sainsburys {
     if (o.is_amendable === false || o.can_amend === false || /cancel|deliver|complete|picked/i.test(String(o.status || ''))) {
       throw new Error('Sainsbury\'s says this order can\'t be changed any more (it may be past the cut-off).');
     }
-    await p.goto(`${SITE}/gol-ui/my-account/orders/${orderNumber}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await p.waitForTimeout(6000);
-    await this.dismissCookies();
-    const amend = p.getByRole('button', { name: /amend|change order|edit order/i }).or(p.getByRole('link', { name: /amend|change order|edit order/i })).first();
-    await amend.click({ timeout: 20000 }).catch(() => { throw new Error('Couldn\'t find the Amend order button on Sainsbury\'s order page. Add the items in the Sainsbury\'s app instead.'); });
-    await p.waitForTimeout(5000);
-    // Some versions ask "Are you sure?"
-    await p.getByRole('button', { name: /^(amend order|yes|continue|confirm|start amending)$/i }).first().click({ timeout: 5000 }).catch(() => {});
-    await p.waitForTimeout(5000);
-    const basket = await this.basket();
-    if (!basket?.items?.length) throw new Error('Opened the order to change it, but Sainsbury\'s basket didn\'t show the order\'s items, so I stopped. Check the Sainsbury\'s app.');
     const start = o.slot_start_time || o.slot?.start_time || o.delivery_slot?.start_time || null;
     const end = o.slot_end_time || o.slot?.end_time || o.delivery_slot?.end_time || '';
     if (!start) throw new Error('Couldn\'t tell the order\'s delivery time from Sainsbury\'s, so I stopped.');
-    return { slotDate: String(start).slice(0, 10), slot: { start_time: start, end_time: end } };
+    const slotDate = String(start).slice(0, 10);
+    const done = { slotDate, slot: { start_time: start, end_time: end } };
+    // The basket is the order once it's in amend mode for this order with the order's items.
+    const look = async () => {
+      const b = await this.basket(slotDate).catch(() => null);
+      const id = String(b?.order_id ?? b?.orderId ?? '');
+      const ok = !!b?.is_in_amend_mode && (!id || id === String(orderNumber)) && (b.items?.length || 0) > 0;
+      return { b, ok, said: `amend mode ${b?.is_in_amend_mode ? 'on' : 'off'}${id ? ` for ${id}` : ''}, ${b?.items?.length || 0} items` };
+    };
+    const wait = async (secs) => {
+      let r = await look();
+      for (let t = 0; !r.ok && t < secs; t += 5) { await p.waitForTimeout(5000); r = await look(); }
+      return r;
+    };
+    // A run that stopped earlier may have left the order open already.
+    let r = await look();
+    if (r.ok) { this.log(`Order ${orderNumber} was already open to change`); return done; }
+    const openId = String(r.b?.order_id ?? r.b?.orderId ?? '');
+    if (r.b?.is_in_amend_mode && openId && openId !== String(orderNumber)) throw new Error(`Sainsbury's basket is already changing a different order (${r.said}). Cancel those changes in the Sainsbury's app, then try again.`);
+    // Sainsbury's website starts an amend with POST /order/v1/order/{id}/amend
+    // (what the "Amend order" button calls, found in their site code Dec 2026).
+    let apiErr = '';
+    try { await this.api('POST', `/order/v1/order/${encodeURIComponent(orderNumber)}/amend`); }
+    catch (e) { apiErr = e.detail || e.message; this.log(`Amend API said: ${apiErr}`); }
+    r = await wait(30);
+    if (!r.ok) {
+      // Fall back to the website's own button.
+      await p.goto(`${SITE}/gol-ui/my-account/orders/${orderNumber}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await p.waitForTimeout(6000);
+      await this.dismissCookies();
+      const btn = p.getByRole('button', { name: /amend|change order|edit order/i }).or(p.getByRole('link', { name: /amend|change order|edit order/i })).first();
+      if (await btn.click({ timeout: 20000 }).then(() => true, () => false)) {
+        await p.waitForTimeout(4000);
+        // "Are you sure?"
+        await p.getByRole('dialog').getByRole('button', { name: /amend|yes|continue|confirm|start/i }).first().click({ timeout: 8000 })
+          .catch(() => p.getByRole('button', { name: /^(amend order|amend|yes|continue|confirm|start amending)$/i }).last().click({ timeout: 5000 }).catch(() => {}));
+      }
+      r = await wait(30);
+    }
+    if (!r.ok) throw new Error(`Opened the order to change it, but Sainsbury's basket didn't show the order's items (${r.said}${apiErr ? `; Sainsbury's said: ${apiErr}` : ''}), so I stopped. Check the Sainsbury's app.`);
+    return done;
   }
   confirmAmend(expectedTotal) { return this.placeOrder(expectedTotal, { amend: true }); }
   // Leave the order as it was: Sainsbury's "Cancel changes".
   async cancelAmend() {
+    // The website's own call (DELETE /order/v1/order/amend); the button if that fails.
+    try { await this.api('DELETE', '/order/v1/order/amend'); return; } catch (e) { this.log(`Cancel amend API said: ${e.detail || e.message}`); }
     const p = this.page;
     await p.goto(`${SITE}/gol-ui/trolley`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await p.waitForTimeout(5000);
