@@ -1,9 +1,9 @@
 // Order: one run of the order helper (worker/run.mjs), from the SMS code to
 // the placed order. Also "Add to this order" for a placed one.
-import * as S from '../store.js?v=18';
-import { icon } from '../ui.js?v=18';
-import { st, esc, money, fmtDay, fmtTime, today, plural, head, section, empty, run, render, toast, toMillis, keep, route, arg, routes, actions } from '../core.js?v=18';
-import { DONE_STATES, STEPS, activeOrder, isStale, flow, planId, startOrder, startAmend, startCheck, slotText, findOrder } from '../state.js?v=18';
+import * as S from '../store.js?v=19';
+import { icon } from '../ui.js?v=19';
+import { st, esc, money, fmtDay, fmtTime, today, plural, head, section, empty, run, render, toast, toMillis, keep, route, arg, routes, actions } from '../core.js?v=19';
+import { DONE_STATES, STEPS, activeOrder, isStale, flow, planId, startOrder, startAmend, startCheck, slotText, findOrder } from '../state.js?v=19';
 
 const CODE_MINUTES = 10; // worker/run.mjs: how long Sainsbury's code is waited for
 const HERO = {
