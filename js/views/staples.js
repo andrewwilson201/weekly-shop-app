@@ -1,10 +1,10 @@
 // Staples: things bought regularly, learned from past orders.
-import * as S from '../store.js?v=18';
-import { addDays, stapleStatus, skipRule } from '../plan.js?v=18';
-import { icon } from '../ui.js?v=18';
-import { st, esc, fmtDay, today, head, section, empty, run, keep, routes, actions } from '../core.js?v=18';
-import { deliveryDate } from '../state.js?v=18';
-import { libTabs } from './meals.js?v=18';
+import * as S from '../store.js?v=19';
+import { addDays, stapleStatus, skipRule } from '../plan.js?v=19';
+import { icon } from '../ui.js?v=19';
+import { st, esc, fmtDay, today, head, section, empty, run, keep, routes, actions } from '../core.js?v=19';
+import { deliveryDate } from '../state.js?v=19';
+import { libTabs } from './meals.js?v=19';
 
 // Only what's due is open; the rest is folded away so the screen stays short.
 const GROUPS = [['add', 'Due this shop'], ['suggest', 'For meals, when needed'], ['not_due', 'Not due yet'], ['lapsed', 'Not bought lately'], ['dropped', 'Turned off']];

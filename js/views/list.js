@@ -1,9 +1,9 @@
 // The shared shopping list.
-import * as S from '../store.js?v=18';
-import { matchUsual } from '../plan.js?v=18';
-import { icon } from '../ui.js?v=18';
-import { st, esc, fmtDay, head, section, empty, run, render, keep, routes, actions } from '../core.js?v=18';
-import { usual } from '../state.js?v=18';
+import * as S from '../store.js?v=19';
+import { matchUsual } from '../plan.js?v=19';
+import { icon } from '../ui.js?v=19';
+import { st, esc, fmtDay, head, section, empty, run, render, keep, routes, actions } from '../core.js?v=19';
+import { usual } from '../state.js?v=19';
 
 routes.list = () => {
   const items = st.list;

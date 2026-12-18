@@ -1,9 +1,9 @@
 // Recipes: the dinners shopped for, and each one's recipe to cook from.
-import * as S from '../store.js?v=18';
-import { servesNumber, scaleFor, scaleLine, planDate, kidsNote } from '../plan.js?v=18';
-import { icon, tile } from '../ui.js?v=18';
-import { esc, fmtDay, today, head, section, empty, run, toast, render, hostOf, keep, route, arg, routes, actions, hooks } from '../core.js?v=18';
-import { mealById, planId, cookList, hasMethod, askRecipe, householdServes } from '../state.js?v=18';
+import * as S from '../store.js?v=19';
+import { servesNumber, scaleFor, scaleLine, planDate, kidsNote } from '../plan.js?v=19';
+import { icon, tile } from '../ui.js?v=19';
+import { esc, fmtDay, today, head, section, empty, run, toast, render, hostOf, keep, route, arg, routes, actions, hooks } from '../core.js?v=19';
+import { mealById, planId, cookList, hasMethod, askRecipe, householdServes } from '../state.js?v=19';
 
 // Each shop's dinners are headed by when it arrives.
 const weekName = (wid, x) => wid === planId() ? 'Next shop' : x?.delivery ? `Shop for ${fmtDay(x.delivery)}` : `Shop started ${fmtDay(planDate(wid))}`;
@@ -47,7 +47,7 @@ routes.cook = () => {
       const v = x.done.verdict, k = x.done.kids;
       const asks = x.done.skipped ? '' : afterCooking(x.week, m.id, x.done, true);
       return `<li class="${asks ? 'asks' : ''}">${tile(m, 'sm')}<a href="#/recipe/${esc(m.id)}" class="grow"><span class="name">${esc(m.name)}</span><span class="meta">${x.done.skipped ? 'Not making it' : `Cooked ${fmtDay(x.done.on)}`}${x.done.by?.name ? ` · ${esc(x.done.by.name.split(' ')[0])}` : ''}${k ? ` · ${k.ate ? 'Kids ate it' : 'Kids refused it'}` : ''}${v ? ` · ${v.again ? 'Would make again' : 'Wouldn\'t make again'}` : ''}</span></a>
-        ${asks ? '' : `<button class="btn small ghost" data-act="uncook" data-id="${esc(x.week)}|${esc(m.id)}">Undo</button>`}${asks}</li>`;
+        <button class="btn small ghost" data-act="uncook" data-id="${esc(x.week)}|${esc(m.id)}" aria-label="Undo: put ${esc(m.name)} back on the list">Undo</button>${asks}</li>`;
     }).join('') + `</ul></details>`;
   }
   // Methods for anything on the list that hasn't got one yet.
@@ -100,7 +100,22 @@ actions.verdict = el => {
 };
 actions.notCooking = el => { const [wid, id] = el.dataset.id.split('|'); run(async () => { await markCooked(wid, id, { skipped: true }); if (route === 'recipe') location.hash = '#/cook'; }, 'Taken off the list'); };
 actions.notCookingWeek = el => run(() => S.updateH(['weeks', el.dataset.id], Object.fromEntries(cookList().filter(x => x.week === el.dataset.id && !x.done).map(x => [`cooked.${x.mealId}`, { by: S.me(), on: today(), skipped: true }]))), 'Taken off the list');
-actions.uncook = el => { const [wid, id] = el.dataset.id.split('|'); run(() => S.updateH(['weeks', wid], { [`cooked.${id}`]: S.deleteField() })); };
+// Undo a Cooked (or Not making it) tapped by mistake: the dinner goes back on
+// the list, and any "kids ate it?" or "make again?" answer given with that tap
+// is taken off the meal too, so it doesn't sway future ideas.
+actions.uncook = el => {
+  const [wid, id] = el.dataset.id.split('|');
+  const m = mealById(id);
+  const done = cookList().find(x => x.week === wid && x.mealId === id)?.done || {};
+  const same = (a, b) => a && b && a.on === b.on && a.by?.uid === b.by?.uid;
+  const upd = {};
+  if (done.kids && m?.kids) upd.kids = m.kids.filter(k => !(same(k, done.kids) && k.ate === done.kids.ate));
+  if (done.verdict && m?.verdicts) upd.verdicts = m.verdicts.filter(v => !(same(v, done.verdict) && v.again === done.verdict.again));
+  run(async () => {
+    await S.updateH(['weeks', wid], { [`cooked.${id}`]: S.deleteField() });
+    if (Object.keys(upd).length) await S.updateH(['meals', id], upd);
+  }, `${m?.name || 'Dinner'} is back on the list`);
+};
 
 routes.recipe = () => {
   const m = mealById(arg);
@@ -143,7 +158,7 @@ routes.recipe = () => {
   html += `<p class="small muted" style="margin:12px 4px 0"><a href="#/meal/${esc(m.id)}">Edit the shop ingredients</a></p>`;
 
   if (entry?.done && !entry.done.skipped && (!entry.done.verdict || entry.done.kids == null)) {
-    html += `<div class="actionbar col"><div><span class="sum"><b>How did it go?</b><span>Cooked ${fmtDay(entry.done.on)}</span></span>${afterCooking(entry.week, m.id, entry.done)}</div></div>`;
+    html += `<div class="actionbar col"><div><div class="row nowrap"><span class="sum"><b>How did it go?</b><span>Cooked ${fmtDay(entry.done.on)}</span></span><span class="spacer"></span><button class="btn small ghost" data-act="uncook" data-id="${esc(entry.week)}|${esc(m.id)}">Undo</button></div>${afterCooking(entry.week, m.id, entry.done)}</div></div>`;
   } else if (entry && !entry.done) {
     html += `<div class="actionbar"><div><button class="btn outline" data-act="notCooking" data-id="${esc(entry.week)}|${esc(m.id)}">Not making it</button><span class="spacer"></span>
       <button class="btn primary" data-act="cooked" data-id="${esc(entry.week)}|${esc(m.id)}">${icon('check')} Cooked it</button></div></div>`;

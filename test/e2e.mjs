@@ -362,6 +362,17 @@ await a.click('.method button >> nth=0');
 assert(await a.locator('.method button.done').count() === 1, 'a step can be ticked off');
 await a.screenshot({ path: `${SHOTS}/14-recipe.png`, fullPage: true });
 await a.click('button:has-text("Cooked it")');
+// Tapped by mistake: Undo is there straight away, before the questions are answered.
+await a.waitForSelector('.actionbar button[data-act=uncook]');
+await a.goto(`${BASE}#/cook`);
+await a.click('summary:has-text("Done lately")');
+await a.waitForSelector('details[open] li:has-text("Easy chicken fajitas") button[data-act=uncook]');
+assert(true, 'a dinner just marked cooked can be undone from Done lately');
+await a.click('details[open] li:has-text("Easy chicken fajitas") button[data-act=uncook]');
+await a.waitForSelector('.list li:has-text("Easy chicken fajitas") button[data-act=cooked]');
+assert(await a.locator('.list li:has(button[data-act=cooked])').count() === toCookCount, 'Undo puts the dinner back on the list');
+await a.click('.list a:has-text("Easy chicken fajitas")');
+await a.click('button:has-text("Cooked it")');
 // Did the kids eat it, and would you make it again? (the note prompt is accepted empty)
 await a.waitForSelector('.actionbar button[data-act=verdict][data-v=yes]');
 await a.waitForSelector('.actionbar button[data-act=kids][data-v=no]');
@@ -376,7 +387,7 @@ await a.screenshot({ path: `${SHOTS}/14c-kids-refused.png` });
 await a.goto(`${BASE}#/cook`);
 await a.waitForSelector('summary:has-text("Done lately")');
 assert(await a.locator('.list li:has(button[data-act=cooked])').count() === toCookCount - 1, 'a cooked dinner leaves the list');
-await a.click('summary:has-text("Done lately")');
+if (!(await a.$('details[open]:has(summary:has-text("Done lately"))'))) await a.click('summary:has-text("Done lately")');
 assert(await a.isVisible('text=Would make again'), 'the answer shows under Done lately');
 assert(await a.isVisible('text=Kids refused it'), 'the kids\' answer shows under Done lately');
 {

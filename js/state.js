@@ -1,9 +1,9 @@
 // What the screens work out from the live state: the plan for the next shop,
 // its order, the shop lines, the dinners to cook.
-import * as S from './store.js?v=18';
-import { iso, addDays, buildShop, stapleStatus, matchUsual, toCook, currentPlanId, planCmp } from './plan.js?v=18';
-import { icon } from './ui.js?v=18';
-import { st, fmtDay, fmtTime, money, today, run, toMillis } from './core.js?v=18';
+import * as S from './store.js?v=19';
+import { iso, addDays, buildShop, stapleStatus, matchUsual, toCook, currentPlanId, planCmp } from './plan.js?v=19';
+import { icon } from './ui.js?v=19';
+import { st, fmtDay, fmtTime, money, today, run, toMillis } from './core.js?v=19';
 
 export const mealById = id => st.meals.find(m => m.id === id);
 
