@@ -277,6 +277,7 @@ async function processOrder({ h, ref }) {
         }
         line.result = 'added';
       } catch (e) {
+        if (e.blocked) throw e; // every later call would be refused too
         line.result = e.status === 400 ? 'unavailable' : `error ${e.status || e.message}`;
       }
     }
@@ -458,11 +459,13 @@ async function processOrder({ h, ref }) {
       const d = await read().catch(() => ({}));
       if (d.state === 'placed') return; // never turn a placed order into a stopped one
       if ((order.trial || (amendNo && d.state !== 'placing')) && slotDate) for (const l of d.lines || []) if (l.result === 'added' && l.uid) await shop.remove(l.uid, l.qty || 1, slotDate).catch(() => {});
-      if (amending && d.state !== 'placing') await shop.cancelAmend().catch(() => {});
+      let leftOpen = false;
+      if (amending && d.state !== 'placing') await shop.cancelAmend().catch(() => { leftOpen = true; });
       const placing = d.state === 'placing' && !order.trial;
       if (reserved && !placing) await shop.release().catch(() => {});
       // Sainsbury's own words go on the order screen only (the Actions log is public).
-      const msg = e.detail && !e.message.includes(e.detail) ? `${e.message} (Sainsbury's said: ${e.detail})` : e.message;
+      let msg = e.detail && !e.message.includes(e.detail) ? `${e.message} (Sainsbury's said: ${e.detail})` : e.message;
+      if (e.blocked) msg += ' ' + blockedAdvice({ amendNo, leftOpen, ownSlot, reserved: reserved && !placing });
       await update({ state: placing ? 'needs_you' : 'failed', stoppedAt: d.state || null, message: placing ? `Something went wrong while placing the order: ${msg} Check the Sainsbury's app before trying again.` : msg });
       await log(`Stopped: ${msg}`);
     }
@@ -541,6 +544,16 @@ async function chooseSlot({ h, order, shop, update, log, waitFor }) {
   }
 }
 
+// What to tell them when Sainsbury's refused the helper part way through.
+function blockedAdvice({ amendNo, leftOpen, ownSlot, reserved }) {
+  const where = amendNo
+    ? leftOpen
+      ? `Order ${amendNo} may still be open for changes in the Sainsbury's app: nothing was confirmed, so either confirm or cancel the changes there.`
+      : `Order ${amendNo} is as it was.`
+    : ownSlot ? 'The slot you reserved is still yours.' : reserved ? 'The slot may still be reserved: check the Sainsbury\'s app.' : '';
+  return `${where} This is usually temporary: try again in an hour or so, or finish the shop in the Sainsbury's app.`.trim();
+}
+
 function londonDate(t) {
   return new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
 }
@@ -553,7 +566,7 @@ function londonDate(t) {
 async function standIn(h, shop, line, avoidUid) {
   const term = line.source === 'staple' || line.usual ? (searchTerms(line.product || line.name) || line.search || line.name) : (line.search || line.name);
   let hits;
-  try { hits = (await shop.search(term, 12)).filter(p => p.available && String(p.uid) !== String(avoidUid)); } catch { return null; }
+  try { hits = (await shop.search(term, 12)).filter(p => p.available && String(p.uid) !== String(avoidUid)); } catch (e) { if (e.blocked) throw e; return null; }
   if (!hits.length) return null;
   let pick = null;
   try { pick = await claudeStandIn({ item: line.name, current: line.product || line.name, options: hits.map(p => ({ u: String(p.uid), n: p.name })) }, h.data().notes || ''); } catch (e) { console.log(`Stand-in check failed: ${e.message}`); }
@@ -568,7 +581,7 @@ async function standIn(h, shop, line, avoidUid) {
 // Without Claude, a list item still takes the top result, as before; a recipe
 // ingredient is left out rather than guessed.
 async function findItem(h, shop, line, hits) {
-  try { hits = (hits || await shop.search(line.search || line.name, 12)).filter(p => p.available); } catch { return null; }
+  try { hits = (hits || await shop.search(line.search || line.name, 12)).filter(p => p.available); } catch (e) { if (e.blocked) throw e; return null; }
   if (!hits.length) return null;
   const fit = hits.find(p => fitsItem(line.name, p.name));
   if (fit) return fit;
@@ -614,10 +627,10 @@ async function pickCheaper(h, lines, shop, log) {
   for (const l of lines) {
     if (l.keep || l.result === 'outside') continue;
     let hits;
-    try { hits = await shop.search(l.search || searchTerms(l.product || l.name) || l.name, 12); } catch { continue; }
+    try { hits = await shop.search(l.search || searchTerms(l.product || l.name) || l.name, 12); } catch (e) { if (e.blocked) throw e; continue; }
     let ref = l.uid ? hits.find(p => String(p.uid) === String(l.uid)) : await findItem(h, shop, l, hits);
     if (!ref && l.uid && l.product) {
-      try { ref = (await shop.search(l.product, 5)).find(p => String(p.uid) === String(l.uid)); } catch {}
+      try { ref = (await shop.search(l.product, 5)).find(p => String(p.uid) === String(l.uid)); } catch (e) { if (e.blocked) throw e; }
     }
     if (!ref) continue;
     if (!l.uid) Object.assign(l, { uid: String(ref.uid), product: ref.name });
