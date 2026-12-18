@@ -13,11 +13,15 @@ import { chromium } from 'playwright';
 
 const SITE = 'https://www.sainsburys.co.uk';
 const API = `${SITE}/groceries-api/gol-services`;
+// Sainsbury's answers with an HTML "Access Denied" page when it refuses a
+// client (Dec 2026: right after a fast burst of product searches).
+const DENIED = /Access Denied/i;
 
 export class Sainsburys {
   constructor({ store = '0031', log = console.log } = {}) {
     this.store = store;
     this.log = log;
+    this.lastCall = 0;
   }
 
   async open() {
@@ -67,6 +71,11 @@ export class Sainsburys {
   }
 
   async api(method, path, { params, body, override } = {}) {
+    // One call at a time with a short gap, so a run doesn't fire dozens of
+    // searches a second at Sainsbury's.
+    const wait = this.lastCall + 450 + Math.random() * 400 - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    this.lastCall = Date.now();
     const url = new URL(API + path);
     for (const [k, v] of Object.entries(params || {})) url.searchParams.set(k, v);
     const token = await this.token();
@@ -80,6 +89,11 @@ export class Sainsburys {
     let data = null; try { data = res.text ? JSON.parse(res.text) : null; } catch { data = res.text; }
     if (res.status >= 400) {
       const e = new Error(`${method} ${path} → ${res.status}`); e.status = res.status; e.data = data;
+      if (res.status === 403 && typeof data === 'string' && DENIED.test(data)) {
+        e.message = 'Sainsbury\'s website stopped answering the order helper ("Access Denied").';
+        Object.assign(e, { blocked: true, detail: '' });
+        throw e;
+      }
       // What Sainsbury's said, for the order screen (kept out of the public Actions log).
       const said = typeof data === 'string' ? data : data?.errors?.[0]?.message || data?.errors?.[0]?.detail || data?.message || data?.error?.message || data?.error_description || data?.errors?.[0]?.code || (data ? JSON.stringify(data) : '');
       e.detail = String(said || '').replace(/\s+/g, ' ').slice(0, 300);
@@ -139,7 +153,7 @@ export class Sainsburys {
   async basket(slotDate) {
     const params = { store_number: this.store };
     if (slotDate) Object.assign(params, { calculate: 'true', pick_time: `${slotDate}T00:00:00Z`, slot_booked: 'true' });
-    return this.api('GET', '/basket/v2/basket', { params }).catch(() => this.api('GET', '/basket/v2/basket', { params: { store_number: this.store } }));
+    return this.api('GET', '/basket/v2/basket', { params }).catch(e => e.blocked ? Promise.reject(e) : this.api('GET', '/basket/v2/basket', { params: { store_number: this.store } }));
   }
 
   // pickAt: the slot's start time, so stock is checked for the delivery (else midnight that day).
@@ -236,7 +250,7 @@ export class Sainsburys {
     const done = { slotDate, slot: { start_time: start, end_time: end } };
     // The basket is the order once it's in amend mode for this order with the order's items.
     const look = async () => {
-      const b = await this.basket(slotDate).catch(() => null);
+      const b = await this.basket(slotDate).catch(e => { if (e.blocked) throw e; return null; });
       const id = String(b?.order_id ?? b?.orderId ?? '');
       const ok = !!b?.is_in_amend_mode && (!id || id === String(orderNumber)) && (b.items?.length || 0) > 0;
       return { b, ok, said: `amend mode ${b?.is_in_amend_mode ? 'on' : 'off'}${id ? ` for ${id}` : ''}, ${b?.items?.length || 0} items` };
